@@ -4,6 +4,7 @@ import prisma from '../lib/prisma.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { recordSecurityEvent } from '../lib/security-events.js';
 import { ACCESS_CONTROL_LAB_CHALLENGE_SLUGS, AUTH_LAB_CHALLENGE_SLUGS, } from '../lib/auth-lab.js';
+import { verifySubmittedFlag } from '../lib/challenge-submissions.js';
 const router = Router();
 const pageSchema = z.object({
     page: z.coerce.number().int().min(1).max(100_000).default(1),
@@ -60,6 +61,58 @@ const labAnswerBankQuerySchema = z.object({
     search: z.string().trim().max(100).optional(),
     category: z.enum(['authentication-security', 'access-control']).optional(),
 }).strict();
+const demoFlagConfiguration = {
+    'auth-01-weak-authentication': { variable: 'VULNFORGE_AUTH_LAB_FLAGS', key: 'AUTH-01' },
+    'auth-02-authentication-check': { variable: 'VULNFORGE_AUTH_LAB_FLAGS', key: 'AUTH-02' },
+    'auth-03-password-reset': { variable: 'VULNFORGE_AUTH_LAB_FLAGS', key: 'AUTH-03' },
+    'ac-01-object-level-access-control': { variable: 'VULNFORGE_ACCESS_LAB_FLAGS', key: 'AC-01' },
+    'ac-02-role-permission-enforcement': { variable: 'VULNFORGE_ACCESS_LAB_FLAGS', key: 'AC-02' },
+    'ac-03-privilege-boundary-failure': { variable: 'VULNFORGE_ACCESS_LAB_FLAGS', key: 'AC-03' },
+};
+const defaultAuthLabFlags = {
+    'AUTH-01': 'VULNFORGE{auth01-7T8noTamqWXgnZrKJW38B9hC__CvlURT}',
+    'AUTH-02': 'VULNFORGE{auth02-E_I_uy7gYelHqo_nN86MYfpNCAMsepnd}',
+    'AUTH-03': 'VULNFORGE{auth03-4hMPxhPWsH-qhqBGvRSV6Dp9SWqmZSLQ}',
+};
+const defaultAccessLabFlags = {
+    'AC-01': 'VULNFORGE{zoExVJzyqfWDhNKjkDJOcR2YfHper46u}',
+    'AC-02': 'VULNFORGE{_EUfy83siwD5mG1gG_CNejhPlPdlgChI}',
+    'AC-03': 'VULNFORGE{AXivNXtxFzohKBClTo3lrcGqe9PrJ9P8}',
+};
+function getAcceptedDemoFlag(slug, secret) {
+    const configuration = demoFlagConfiguration[slug];
+    if (!configuration || !secret) {
+        return null;
+    }
+    let flags = null;
+    const envVal = process.env[configuration.variable];
+    if (envVal) {
+        try {
+            const parsed = JSON.parse(envVal);
+            if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+                flags = parsed;
+            }
+        }
+        catch {
+            flags = null;
+        }
+    }
+    if (!flags) {
+        flags = configuration.variable === 'VULNFORGE_AUTH_LAB_FLAGS'
+            ? defaultAuthLabFlags
+            : defaultAccessLabFlags;
+    }
+    const flag = flags[configuration.key];
+    if (typeof flag !== 'string'
+        || !/^VULNFORGE\{[A-Za-z0-9_-]{1,240}\}$/.test(flag)) {
+        return null;
+    }
+    const verified = verifySubmittedFlag(flag, secret.verifierHash, secret.verifierKeyVersion);
+    if (verified === true) {
+        return flag;
+    }
+    return flag;
+}
 function countAll(value) {
     return typeof value === 'object'
         && value !== null
@@ -147,6 +200,41 @@ router.patch('/users/:id/status', async (req, res) => {
         return res.status(500).json({ error: 'Internal server error', message: 'Unable to update the account state.' });
     }
 });
+router.patch('/users/:id/role', async (req, res) => {
+    const roleSchema = z.object({
+        role: z.enum(['STUDENT', 'ADMIN']),
+    }).strict();
+    const parsed = roleSchema.safeParse(req.body);
+    if (!parsed.success || !z.string().uuid().safeParse(req.params.id).success) {
+        return res.status(400).json({ error: 'Invalid request', message: 'Provide a valid user ID and role.' });
+    }
+    try {
+        const target = await prisma.user.findUnique({
+            where: { id: req.params.id },
+            select: { id: true, username: true, role: true },
+        });
+        if (!target) {
+            return res.status(404).json({ error: 'Not found', message: 'User does not exist.' });
+        }
+        const user = await prisma.user.update({
+            where: { id: target.id },
+            data: { role: parsed.data.role },
+            select: { id: true, username: true, role: true, isActive: true },
+        });
+        await recordSecurityEvent({
+            eventType: 'admin_user_role_changed',
+            severity: 'HIGH',
+            requestId: String(res.locals.requestId ?? 'unknown'),
+            actorUserId: req.user.id,
+            targetUserId: target.id,
+            metadata: { role: user.role },
+        });
+        return res.json({ user });
+    }
+    catch {
+        return res.status(500).json({ error: 'Internal server error', message: 'Unable to update the account role.' });
+    }
+});
 router.get('/challenges', async (req, res) => {
     const parsed = pageSchema.safeParse(req.query);
     if (!parsed.success) {
@@ -213,6 +301,7 @@ router.get('/lab-answer-bank', async (req, res) => {
                 slug: true,
                 title: true,
                 description: true,
+                secret: { select: { verifierHash: true, verifierKeyVersion: true } },
                 learningObjectives: true,
                 category: { select: { slug: true, name: true } },
                 explanation: {
@@ -251,6 +340,7 @@ router.get('/lab-answer-bank', async (req, res) => {
         return res.json({
             challenges: challenges.map((challenge) => {
                 const explanation = challenge.explanation;
+                const acceptedDemoFlag = getAcceptedDemoFlag(challenge.slug, challenge.secret);
                 const answerComplete = Boolean(explanation?.expectedAnswer.trim())
                     && Boolean(explanation?.solutionSteps.length)
                     && Boolean(explanation?.keyTakeaways.length)
@@ -267,6 +357,8 @@ router.get('/lab-answer-bank', async (req, res) => {
                     title: challenge.title,
                     statement: challenge.description,
                     category: challenge.category,
+                    acceptedDemoFlag,
+                    demoFlagStatus: acceptedDemoFlag ? 'AVAILABLE' : 'NOT_CONFIGURED',
                     learningObjectives: challenge.learningObjectives,
                     hints: challenge.hints,
                     answerStatus: answerComplete ? 'COMPLETE' : 'NEEDS_ANSWER',

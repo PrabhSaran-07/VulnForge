@@ -4,9 +4,9 @@ services:
     container_name: vulnforge-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: vulnforge
-      POSTGRES_USER: vulnforge
-      POSTGRES_PASSWORD: vulnforge_password
+      POSTGRES_DB: ${POSTGRES_DB:-vulnforge}
+      POSTGRES_USER: ${POSTGRES_USER:-vulnforge}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project-root .env file}"
     ports:
       - '5433:5432'
     volumes:
@@ -21,7 +21,7 @@ services:
     environment:
       NODE_ENV: development
       PORT: 4000
-      DATABASE_URL: postgresql://vulnforge:vulnforge_password@postgres:5432/vulnforge?schema=public
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-vulnforge}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project-root .env file}@postgres:5432/${POSTGRES_DB:-vulnforge}?schema=public"
       CORS_ORIGIN: http://localhost:5173
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in the project-root .env file}
     ports:

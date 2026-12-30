@@ -30,6 +30,9 @@ function readVerifierKeyring(value) {
     }
     return { available: true, keys };
 }
+export function hasValidFlagVerifierKeyring(value = process.env.VULNFORGE_FLAG_HMAC_KEYS) {
+    return readVerifierKeyring(value).available;
+}
 export function createFlagVerifierHash(flag, key) {
     return createHmac('sha256', key).update(flag, 'utf8').digest('hex');
 }

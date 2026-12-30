@@ -6,8 +6,9 @@ const instance = {
     ownerUserId: 'learner-1',
     runtimeId: 'isolated-challenge-runtime',
     state: 'RUNNING',
-    createdAt: new Date('2026-01-01T00:00:00Z'),
-    expiresAt: new Date('2026-01-01T00:15:00Z'),
+    createdAt: new Date('2030-01-01T00:00:00Z'),
+    expiresAt: new Date('2030-01-01T00:15:00Z'),
+    generation: 0,
 };
 test('challenge runtime remains unavailable until an isolated executor is verified', () => {
     assert.equal(isRuntimeStartAllowed(instance.runtimeId), false);
@@ -17,21 +18,30 @@ test('challenge runtime remains unavailable until an isolated executor is verifi
     assert.equal(isRuntimeLifetimeAllowed(instance.runtimeId, 901), false);
     assert.equal(isRuntimeLifetimeAllowed('user-supplied-image', 60), false);
 });
-test('challenge instances are accessible only to their owning user', () => {
-    assert.equal(canAccessChallengeInstance(instance, 'learner-1'), true);
+test('challenge instance access remains blocked while its runtime policy is disabled', () => {
+    assert.equal(canAccessChallengeInstance(instance, 'learner-1'), false);
     assert.equal(canAccessChallengeInstance(instance, 'learner-2'), false);
 });
-test('only the owner can stop an active instance', () => {
-    assert.throws(() => transitionChallengeInstance(instance, 'stop', 'learner-2'), /ownership check/);
-    assert.equal(transitionChallengeInstance(instance, 'stop', 'learner-1').state, 'STOPPED');
+test('access is revoked before a runner-confirmed stop', () => {
+    assert.throws(() => transitionChallengeInstance(instance, 'stop', 'learner-2', new Date(), { accessRevoked: true }), /ownership check/);
+    assert.throws(() => transitionChallengeInstance(instance, 'stop', 'learner-1'), /access must be revoked/);
+    const stopping = transitionChallengeInstance(instance, 'stop', 'learner-1', new Date(), { accessRevoked: true });
+    assert.equal(stopping.state, 'STOPPING');
+    assert.equal(transitionChallengeInstance(stopping, 'confirm-stopped', 'learner-1', new Date(), { runnerConfirmed: true }).state, 'STOPPED');
 });
-test('a disabled runtime cannot be marked running, even by its owner', () => {
+test('runner confirmation and readiness are required before RUNNING', () => {
     const starting = { ...instance, state: 'STARTING' };
-    assert.throws(() => transitionChallengeInstance(starting, 'start', 'learner-2'), /ownership check/);
-    assert.throws(() => transitionChallengeInstance(starting, 'start', 'learner-1'), /not enabled/);
+    assert.throws(() => transitionChallengeInstance(starting, 'confirm-running', 'learner-1'), /readiness verification/);
+    assert.throws(() => transitionChallengeInstance(starting, 'confirm-running', 'learner-1', new Date(), { runnerConfirmed: true, readinessVerified: true }), /not enabled/);
 });
-test('expiry is system-controlled and requires the expiry time to have passed', () => {
-    assert.throws(() => transitionChallengeInstance(instance, 'expire', null, new Date('2025-12-31T23:59:59Z')), /has not expired/);
-    const expired = transitionChallengeInstance(instance, 'expire', null, new Date('2026-01-01T00:16:00Z'));
+test('expiry is system-controlled and revokes access before cleanup', () => {
+    assert.throws(() => transitionChallengeInstance(instance, 'expire', null, new Date('2029-12-31T23:59:59Z'), { accessRevoked: true }), /has not expired/);
+    assert.throws(() => transitionChallengeInstance(instance, 'expire', null, new Date('2030-01-01T00:16:00Z')), /access must be revoked/);
+    const expired = transitionChallengeInstance(instance, 'expire', null, new Date('2030-01-01T00:16:00Z'), { accessRevoked: true });
     assert.equal(expired.state, 'EXPIRED');
+});
+test('destroy requires confirmed resource removal', () => {
+    const stopped = { ...instance, state: 'STOPPED' };
+    assert.throws(() => transitionChallengeInstance(stopped, 'destroy', null), /resource removal/);
+    assert.equal(transitionChallengeInstance(stopped, 'destroy', null, new Date(), { runnerConfirmed: true, resourceRemoved: true }).state, 'DESTROYED');
 });

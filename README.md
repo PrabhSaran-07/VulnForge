@@ -58,7 +58,7 @@ cd VulnForge
 cp .env.example .env
 ```
 
-Review `.env` and set your local environment variables.
+Generate a unique URL-safe local PostgreSQL password (for example, `openssl rand -hex 32`) and set `POSTGRES_PASSWORD` in `.env`. Set `DATABASE_URL` to use the same password for a backend running outside Compose, for example `postgresql://vulnforge:<password>@localhost:5433/vulnforge?schema=public`. Compose constructs its internal PostgreSQL URL from `POSTGRES_PASSWORD`. Keep `.env` untracked and never use this development setup as a production secret source.
 
 ### 2. Install Dependencies & Start Database
 

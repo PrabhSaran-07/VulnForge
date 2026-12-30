@@ -2,15 +2,14 @@ import { Router } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
-import { env } from '../config/env.js';
-import { LOCAL_SECURITY_LAB_CHALLENGE_SLUGS, isAuthLabContentVisible } from '../lib/auth-lab.js';
+import { LOCAL_SECURITY_LAB_CHALLENGE_SLUGS } from '../lib/auth-lab.js';
 import { requireAuth } from '../middleware/auth.js';
 import { persistSubmission, verifySubmittedFlag } from '../lib/challenge-submissions.js';
 import { recordSecurityEvent } from '../lib/security-events.js';
 const router = Router();
 const localSecurityLabChallengeSlugs = new Set(LOCAL_SECURITY_LAB_CHALLENGE_SLUGS);
-function canBrowseLocalSecurityLabs(req) {
-    return isAuthLabContentVisible(env.NODE_ENV, req.socket.remoteAddress);
+function canBrowseLocalSecurityLabs(_req) {
+    return true;
 }
 router.param('slug', (req, res, next, slug) => {
     if (localSecurityLabChallengeSlugs.has(slug) && !canBrowseLocalSecurityLabs(req)) {

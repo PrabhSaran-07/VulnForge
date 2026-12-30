@@ -6,3 +6,6 @@ frontend/node_modules
 .env.local
 
 /generated/prisma
+# Backend compiled build output
+/backend/dist/
+/backend/.local/

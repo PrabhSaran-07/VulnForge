@@ -100,6 +100,8 @@ test('challenge catalogue, details, and attempt routes require authentication', 
         ['/post', '/api/challenges/valid-challenge/attempts'],
         ['/post', `/api/challenges/valid-challenge/attempts/${randomUUID()}/stop`],
         ['/post', `/api/challenges/valid-challenge/attempts/${randomUUID()}/submissions`],
+        ['/post', '/api/runtime/instances'],
+        ['/get', `/api/runtime/instances/${randomUUID()}/status`],
     ];
     for (const [method, path] of paths) {
         const response = method === '/get'
@@ -110,6 +112,23 @@ test('challenge catalogue, details, and attempt routes require authentication', 
     }
     await request(app).get('/api/health').expect(200);
     await request(app).get('/api/not-a-challenge-route').expect(404);
+});
+test('authenticated students receive a controlled unavailable response while runtime is disabled', async () => {
+    const { agent } = await createStudent();
+    const response = await agent.post('/api/runtime/instances')
+        .set('Idempotency-Key', randomUUID())
+        .send({
+        challengeId: randomUUID(),
+        attemptId: randomUUID(),
+    })
+        .expect(503);
+    assert.equal(response.body.error, 'Challenge runtime unavailable');
+    assert.equal(JSON.stringify(response.body).includes('runnerResourceReference'), false);
+    assert.equal(JSON.stringify(response.body).includes('container'), false);
+    await agent.post(`/api/runtime/instances/${randomUUID()}/start`)
+        .set('Idempotency-Key', randomUUID())
+        .send({ image: 'untrusted/image', command: ['sh'] })
+        .expect(400);
 });
 test('flag submission records an incorrect flag without solving or stopping its active attempt', async () => {
     const { agent, user } = await createStudent();

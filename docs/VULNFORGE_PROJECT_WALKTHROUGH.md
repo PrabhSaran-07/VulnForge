@@ -178,7 +178,7 @@ Student routes select only public challenge metadata and never return the `Chall
 
 Prerequisites: Node.js 22, npm, and Docker Compose or a local PostgreSQL 16 instance.
 
-1. From the repository root, copy `.env.example` to `.env` and configure local-only values privately. Do not place credentials, flags, or verifier keys in source code or documentation.
+1. From the repository root, copy `.env.example` to `.env` and configure local-only values privately. Set a unique URL-safe 64-character hexadecimal `POSTGRES_PASSWORD`, then use that same value in the local-host `DATABASE_URL`; Compose constructs its own container-host URL from `POSTGRES_PASSWORD`. Do not place credentials, flags, or verifier keys in source code or documentation.
 2. Install dependencies:
 
    ```powershell
